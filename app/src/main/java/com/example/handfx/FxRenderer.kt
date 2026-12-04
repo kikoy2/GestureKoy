@@ -1,5 +1,6 @@
 package com.example.handfx
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -22,7 +23,7 @@ data class GestureState(
     val power: Int = 1,
 )
 
-/** Efek Canvas: hujan+petir ramai, hati kecil, disko hanya di luar area badan (tanpa ML). */
+/** Efek Canvas: hujan+petir ramai, hati kecil, disko di belakang badan (mask ML Kit). */
 class FxRenderer {
     private val random = Random()
 
@@ -66,7 +67,9 @@ class FxRenderer {
         }
     }
 
-    fun updateAndDraw(canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long) {
+    fun updateAndDraw(
+        canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long, mask: Bitmap?,
+    ) {
         val dt = if (prevMs == 0L) 0.016f else ((now - prevMs).coerceIn(1L, 100L) / 1000f)
         prevMs = now
         val s = w / 640f
@@ -177,29 +180,31 @@ class FxRenderer {
             )
         }
 
-        // ---------------- disko + laser: hanya di luar area tengah badan ---
+        // ------------- disko + laser: digambar di layer, badan dikosongkan ---
         val target = if (state.disco) 1f else 0f
         discoI += (target - discoI) * min(1f, dt * 8f)
         if (discoI > 0.01f) {
             try {
+                val fxBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val fx = Canvas(fxBitmap)
+
                 val cx = w / 2f
                 val cy = h / 2f
-                val inner = min(w, h) * 0.34f
                 val hue = ((now / 14L) % 360L).toFloat()
                 val c = Color.HSVToColor(floatArrayOf(hue, 0.9f, 1f))
 
-                // Cahaya warna-warni: transparan di tengah, warna di tepi.
                 val washColor = Color.argb(
-                    (115 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c)
+                    (120 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c)
                 )
                 val shader = RadialGradient(
-                    cx, cy, inner, Color.TRANSPARENT, washColor, Shader.TileMode.CLAMP
+                    cx, cy, min(w, h) * 0.30f,
+                    Color.TRANSPARENT, washColor, Shader.TileMode.CLAMP,
                 )
-                canvas.drawPaint(Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader })
+                fx.drawPaint(Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader })
 
-                // Laser mulai dari tepi area badan, bukan dari tengah.
                 val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
                 val len = max(w, h) * 1.6f
+                val inner = min(w, h) * 0.24f
                 for (k in 0 until 12) {
                     val ang = now / 1000f * 1.5f + (k * Math.PI / 6.0).toFloat()
                     val x1 = cx + cos(ang) * inner
@@ -218,25 +223,15 @@ class FxRenderer {
                     beamPaint.color = Color.argb(
                         (120 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c)
                     )
-                    canvas.drawPath(path, beamPaint)
+                    fx.drawPath(path, beamPaint)
                 }
 
                 if (state.disco) {
                     repeat(14) {
-                        var sx = random.nextFloat() * w
-                        var sy = random.nextFloat() * h
-                        var tries = 0
-                        while ((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy) < inner * inner
-                            && tries < 10
-                        ) {
-                            sx = random.nextFloat() * w
-                            sy = random.nextFloat() * h
-                            tries++
-                        }
                         sparks.add(
                             Spark(
-                                x = sx,
-                                y = sy,
+                                x = random.nextFloat() * w,
+                                y = random.nextFloat() * h,
                                 vx = (random.nextFloat() - 0.5f) * 240f * s,
                                 vy = (random.nextFloat() - 0.5f) * 240f * s,
                                 life = 1f,
@@ -254,7 +249,7 @@ class FxRenderer {
                     }
                 }
                 strobe = max(0f, strobe - dt * 3.2f)
-                if (strobe > 0f) canvas.drawARGB((55 * strobe * discoI).toInt(), 255, 255, 255)
+                if (strobe > 0f) fx.drawARGB((55 * strobe * discoI).toInt(), 255, 255, 255)
 
                 val sparkIt = sparks.iterator()
                 while (sparkIt.hasNext()) {
@@ -272,10 +267,29 @@ class FxRenderer {
                         (255 * sp.life).toInt(),
                         Color.red(sp.color), Color.green(sp.color), Color.blue(sp.color),
                     )
-                    canvas.drawCircle(sp.x, sp.y, sp.size, spPaint)
+                    fx.drawCircle(sp.x, sp.y, sp.size, spPaint)
                 }
+
+                // Hapus efek di area orang (mask putih = orang).
+                if (mask != null && !mask.isRecycled) {
+                    val m = if (mask.width == w && mask.height == h) {
+                        mask
+                    } else {
+                        Bitmap.createScaledBitmap(mask, w, h, true)
+                    }
+                    val fxPixels = IntArray(w * h)
+                    val maskPixels = IntArray(w * h)
+                    fxBitmap.getPixels(fxPixels, 0, w, 0, 0, w, h)
+                    m.getPixels(maskPixels, 0, w, 0, 0, w, h)
+                    for (i in fxPixels.indices) {
+                        val person = (maskPixels[i] shr 16) and 0xFF
+                        if (person > 127) fxPixels[i] = 0
+                    }
+                    fxBitmap.setPixels(fxPixels, 0, w, 0, 0, w, h)
+                }
+                canvas.drawBitmap(fxBitmap, 0f, 0f, null)
             } catch (t: Throwable) {
-                // Efek dilewati kalau bermasalah, aplikasi tidak ikut tertutup.
+                // Jangan biarkan efek menutup aplikasi.
             }
         }
     }

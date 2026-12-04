@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -31,6 +32,10 @@ import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.Segmenter
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executor
 
@@ -41,6 +46,7 @@ class MainActivity : AppCompatActivity() {
 
     private val renderer = FxRenderer()
     private var landmarker: HandLandmarker? = null
+    private var segmenter: Segmenter? = null
 
     private val thread = HandlerThread("HandFx").apply { start() }
     private val handler = Handler(thread.looper)
@@ -48,6 +54,10 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var pendingBitmap: Bitmap? = null
+    @Volatile
+    private var pendingMask: Bitmap? = null
+    @Volatile
+    private var discoActive = false
     @Volatile
     private var frontCamera = true
     private var lastLabel = ""
@@ -75,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        segmenter?.close()
         landmarker?.close()
         thread.quitSafely()
         super.onDestroy()
@@ -87,6 +98,7 @@ class MainActivity : AppCompatActivity() {
             {
                 try {
                     setupLandmarker()
+                    setupSegmenter()
 
                     val provider = providerFuture.get()
                     val selector = if (provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
@@ -141,6 +153,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** ML Kit selfie segmentation: model disertakan di APK, tidak butuh GPU. */
+    private fun setupSegmenter() {
+        try {
+            val options = SelfieSegmenterOptions.Builder()
+                .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+                .enableRawSizeMask()
+                .build()
+            segmenter = Segmentation.getClient(options)
+        } catch (e: Exception) {
+            Log.w(TAG, "Segmenter tidak tersedia: ${e.message}")
+            segmenter = null
+        }
+    }
+
     /** ImageProxy (YUV_420_888) -> Bitmap tegak -> cermin untuk kamera depan. */
     private fun analyze(proxy: ImageProxy) {
         try {
@@ -150,6 +176,37 @@ class MainActivity : AppCompatActivity() {
             bmp = rotated
 
             pendingBitmap = bmp
+
+            // Segmentasi hanya saat disko aktif, dan async lewat Task ML Kit.
+            if (discoActive && segmenter != null) {
+                try {
+                    val input = InputImage.fromBitmap(bmp, 0)
+                    segmenter!!.process(input)
+                        .addOnSuccessListener(executor) { segMask ->
+                            try {
+                                val buf = segMask.buffer.duplicate().apply { rewind() }
+                                val mw = segMask.width
+                                val mh = segMask.height
+                                val px = IntArray(mw * mh)
+                                for (i in 0 until mw * mh) {
+                                    val v = (buf.getFloat() * 255f).toInt().coerceIn(0, 255)
+                                    px[i] = Color.rgb(v, v, v)
+                                }
+                                val mb = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
+                                mb.setPixels(px, 0, mw, 0, 0, mw, mh)
+                                pendingMask = mb
+                            } catch (t: Throwable) {
+                                pendingMask = null
+                            }
+                        }
+                        .addOnFailureListener(executor) { pendingMask = null }
+                } catch (t: Throwable) {
+                    pendingMask = null
+                }
+            } else {
+                pendingMask = null
+            }
+
             val mpImage = BitmapImageBuilder(bmp).build()
             landmarker?.detectAsync(mpImage, SystemClock.uptimeMillis())
         } finally {
@@ -195,6 +252,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (center != null) heartPoints.add(center)
+        discoActive = disco
 
         val bmp = pendingBitmap ?: return
         val canvas = Canvas(bmp)
@@ -210,6 +268,7 @@ class MainActivity : AppCompatActivity() {
                 power = if (active >= 2) 2 else 1,
             ),
             SystemClock.uptimeMillis(),
+            pendingMask,
         )
         imageView.post { imageView.setImageBitmap(bmp) }
 

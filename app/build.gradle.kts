@@ -42,4 +42,7 @@ dependencies {
 
     // Boleh diganti "latest.release" kalau mau versi terbaru.
     implementation("com.google.mediapipe:tasks-vision:0.10.35")
+
+    // Selfie segmentation ML Kit (dipaketkan di APK, lebih stabil di HP).
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 }
