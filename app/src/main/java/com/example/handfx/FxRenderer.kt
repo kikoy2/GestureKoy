@@ -1,5 +1,6 @@
 package com.example.handfx
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,7 +21,7 @@ data class GestureState(
     val power: Int = 1,
 )
 
-/** Efek Canvas Android — versi "ramai" (hujan lebat, hati banyak, disko penuh cahaya). */
+/** Efek Canvas Android: hujan+petir ramai, hati lebih kecil, disko di belakang badan. */
 class FxRenderer {
     private val random = Random()
 
@@ -49,14 +50,12 @@ class FxRenderer {
     )
 
     private var prevMs = 0L
-    private var tick = 0
     private var discoI = 0f
     private var flash = 0f
     private var strobe = 0f
     private var lastBolt = 0L
     private var lastStrobe = 0L
 
-    /** Kurva hati parametrametrik, sama seperti script Python. */
     private val heartUnit = FloatArray(96).also { arr ->
         for (i in 0 until 48) {
             val t = 2.0 * Math.PI * i / 47.0
@@ -66,10 +65,11 @@ class FxRenderer {
         }
     }
 
-    fun updateAndDraw(canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long) {
+    fun updateAndDraw(
+        canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long, mask: Bitmap?,
+    ) {
         val dt = if (prevMs == 0L) 0.016f else ((now - prevMs).coerceIn(1L, 100L) / 1000f)
         prevMs = now
-        tick++
         val s = w / 640f
 
         // ------------------------------------------------ hujan + petir ---
@@ -85,7 +85,6 @@ class FxRenderer {
                 )
             }
             while (drops.size > 340) drops.removeAt(0)
-
             if (now - lastBolt > 105L) {
                 lastBolt = now
                 flash = 1f
@@ -94,7 +93,6 @@ class FxRenderer {
                 while (bolts.size > 4) bolts.removeAt(0)
             }
         }
-
         flash = max(0f, flash - dt * 2.1f)
 
         val dropIt = drops.iterator()
@@ -115,11 +113,12 @@ class FxRenderer {
             }
             for (d in drops) {
                 canvas.drawLine(d.x, d.y, d.x + d.len * 0.26f, d.y + d.len, p)
-                canvas.drawLine(d.x + 1.5f * s, d.y - d.len * 0.3f,
-                    d.x + 1.5f * s, d.y - d.len * 0.05f, pale)
+                canvas.drawLine(
+                    d.x + 1.5f * s, d.y - d.len * 0.3f,
+                    d.x + 1.5f * s, d.y - d.len * 0.05f, pale,
+                )
             }
         }
-
         if (bolts.isNotEmpty()) {
             val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb((90 * flash).toInt(), 180, 220, 255)
@@ -153,7 +152,8 @@ class FxRenderer {
                             y = pt.y * h + (random.nextFloat() - 0.5f) * 55f * s,
                             vx = (random.nextFloat() - 0.5f) * 110f * s,
                             vy = -(85f + random.nextFloat() * 150f) * s,
-                            size = (18f + random.nextFloat() * 26f) * s,
+                            // Ukuran diperkecil, jumlah partikel tetap 5 per titik.
+                            size = (11f + random.nextFloat() * 16f) * s,
                             life = 1f,
                             fill = c.first,
                             edge = c.second,
@@ -174,18 +174,21 @@ class FxRenderer {
         for (ht in hearts) {
             drawHeart(canvas, ht.x, ht.y, ht.size, ht.fill, ht.edge, ht.life)
             drawHeart(
-                canvas, ht.x + ht.vx * 0.06f, ht.y + ht.vy * 0.06f,
-                ht.size * 0.55f, ht.fill, ht.edge, ht.life * 0.45f,
+                canvas, ht.x + ht.vx * 0.05f, ht.y + ht.vy * 0.05f,
+                ht.size * 0.5f, ht.fill, ht.edge, ht.life * 0.4f,
             )
         }
 
-        // --------------------------------------------- disko + laser ---
+        // ------------------- disko + laser (digambar di layer belakang) ---
         val target = if (state.disco) 1f else 0f
         discoI += (target - discoI) * min(1f, dt * 8f)
         if (discoI > 0.01f) {
+            val fxBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val fx = Canvas(fxBitmap)
+
             val hue = ((now / 14L) % 360L).toFloat()
             val c = Color.HSVToColor(floatArrayOf(hue, 0.9f, 1f))
-            canvas.drawColor(
+            fx.drawColor(
                 Color.argb((95 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c))
             )
 
@@ -208,7 +211,7 @@ class FxRenderer {
                 }
                 beamPaint.color =
                     Color.argb((105 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c))
-                canvas.drawPath(path, beamPaint)
+                fx.drawPath(path, beamPaint)
             }
 
             val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -218,13 +221,11 @@ class FxRenderer {
             val maxR = max(w, h) * 0.95f
             for (k in 0 until 4) {
                 val r = ((now % 2200L) / 2200f * maxR + k * maxR / 4f) % maxR
+                val rc = Color.HSVToColor(floatArrayOf((hue + k * 60f) % 360f, 0.9f, 1f))
                 ring.color = Color.argb(
-                    (110 * discoI).toInt(),
-                    Color.red(Color.HSVToColor(floatArrayOf((hue + k * 60f) % 360f, 0.9f, 1f))),
-                    Color.green(Color.HSVToColor(floatArrayOf((hue + k * 60f) % 360f, 0.9f, 1f))),
-                    Color.blue(Color.HSVToColor(floatArrayOf((hue + k * 60f) % 360f, 0.9f, 1f))),
+                    (110 * discoI).toInt(), Color.red(rc), Color.green(rc), Color.blue(rc)
                 )
-                canvas.drawCircle(cx, cy, r, ring)
+                fx.drawCircle(cx, cy, r, ring)
             }
 
             if (state.disco) {
@@ -248,7 +249,7 @@ class FxRenderer {
                 }
             }
             strobe = max(0f, strobe - dt * 3.2f)
-            if (strobe > 0f) canvas.drawARGB((75 * strobe * discoI).toInt(), 255, 255, 255)
+            if (strobe > 0f) fx.drawARGB((75 * strobe * discoI).toInt(), 255, 255, 255)
 
             val sparkIt = sparks.iterator()
             while (sparkIt.hasNext()) {
@@ -265,8 +266,27 @@ class FxRenderer {
                 spPaint.color = Color.argb(
                     (255 * sp.life).toInt(), Color.red(sp.color), Color.green(sp.color), Color.blue(sp.color)
                 )
-                canvas.drawCircle(sp.x, sp.y, sp.size, spPaint)
+                fx.drawCircle(sp.x, sp.y, sp.size, spPaint)
             }
+
+            // Hapus efek pada area badan supaya orang tetap terlihat jelas.
+            if (mask != null) {
+                val m = if (mask.width == w && mask.height == h) {
+                    mask
+                } else {
+                    Bitmap.createScaledBitmap(mask, w, h, true)
+                }
+                val fxPixels = IntArray(w * h)
+                val maskPixels = IntArray(w * h)
+                fxBitmap.getPixels(fxPixels, 0, w, 0, 0, w, h)
+                m.getPixels(maskPixels, 0, w, 0, 0, w, h)
+                for (i in fxPixels.indices) {
+                    val category = (maskPixels[i] shr 16) and 0xFF
+                    if (category > 0) fxPixels[i] = 0 // 1 = person -> transparan
+                }
+                fxBitmap.setPixels(fxPixels, 0, w, 0, 0, w, h)
+            }
+            canvas.drawBitmap(fxBitmap, 0f, 0f, null)
         }
     }
 
