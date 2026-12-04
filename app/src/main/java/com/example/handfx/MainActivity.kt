@@ -160,7 +160,7 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------- hasil ---
     private fun onResult(result: HandLandmarkerResult) {
         val hands = result.landmarks().map { hand ->
-            hand.map { NormalizedPoint(it.x, it.y) }
+            hand.map { NormalizedPoint(it.x(), it.y()) }
         }
 
         val center = Gestures.twoHandHeart(hands)
