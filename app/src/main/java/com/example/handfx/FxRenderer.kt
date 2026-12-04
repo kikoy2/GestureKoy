@@ -1,10 +1,11 @@
 package com.example.handfx
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.cos
@@ -21,7 +22,7 @@ data class GestureState(
     val power: Int = 1,
 )
 
-/** Efek Canvas Android: hujan+petir ramai, hati lebih kecil, disko di belakang badan. */
+/** Efek Canvas: hujan+petir ramai, hati kecil, disko hanya di luar area badan (tanpa ML). */
 class FxRenderer {
     private val random = Random()
 
@@ -65,9 +66,7 @@ class FxRenderer {
         }
     }
 
-    fun updateAndDraw(
-        canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long, mask: Bitmap?,
-    ) {
+    fun updateAndDraw(canvas: Canvas, w: Int, h: Int, state: GestureState, now: Long) {
         val dt = if (prevMs == 0L) 0.016f else ((now - prevMs).coerceIn(1L, 100L) / 1000f)
         prevMs = now
         val s = w / 640f
@@ -152,7 +151,6 @@ class FxRenderer {
                             y = pt.y * h + (random.nextFloat() - 0.5f) * 55f * s,
                             vx = (random.nextFloat() - 0.5f) * 110f * s,
                             vy = -(85f + random.nextFloat() * 150f) * s,
-                            // Ukuran diperkecil, jumlah partikel tetap 5 per titik.
                             size = (11f + random.nextFloat() * 16f) * s,
                             life = 1f,
                             fill = c.first,
@@ -179,117 +177,105 @@ class FxRenderer {
             )
         }
 
-        // ------------------- disko + laser (digambar di layer belakang) ---
+        // ---------------- disko + laser: hanya di luar area tengah badan ---
         val target = if (state.disco) 1f else 0f
         discoI += (target - discoI) * min(1f, dt * 8f)
         if (discoI > 0.01f) {
             try {
-                val fxBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val fx = Canvas(fxBitmap)
+                val cx = w / 2f
+                val cy = h / 2f
+                val inner = min(w, h) * 0.34f
+                val hue = ((now / 14L) % 360L).toFloat()
+                val c = Color.HSVToColor(floatArrayOf(hue, 0.9f, 1f))
 
-            val hue = ((now / 14L) % 360L).toFloat()
-            val c = Color.HSVToColor(floatArrayOf(hue, 0.9f, 1f))
-            fx.drawColor(
-                Color.argb((95 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c))
-            )
-
-            val cx = w / 2f
-            val cy = h / 2f
-            val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            for (k in 0 until 12) {
-                val ang = now / 1000f * 1.5f + (k * Math.PI / 6.0).toFloat()
-                val len = max(w, h) * 1.4f
-                val spread = 0.045f + 0.03f * abs(sin(ang * 4f))
-                val x2 = cx + cos(ang) * len
-                val y2 = cy + sin(ang) * len
-                val nx = -sin(ang) * len * spread
-                val ny = cos(ang) * len * spread
-                val path = Path().apply {
-                    moveTo(cx, cy)
-                    lineTo(x2 + nx, y2 + ny)
-                    lineTo(x2 - nx, y2 - ny)
-                    close()
-                }
-                beamPaint.color =
-                    Color.argb((105 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c))
-                fx.drawPath(path, beamPaint)
-            }
-
-            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 3f * s
-            }
-            val maxR = max(w, h) * 0.95f
-            for (k in 0 until 4) {
-                val r = ((now % 2200L) / 2200f * maxR + k * maxR / 4f) % maxR
-                val rc = Color.HSVToColor(floatArrayOf((hue + k * 60f) % 360f, 0.9f, 1f))
-                ring.color = Color.argb(
-                    (110 * discoI).toInt(), Color.red(rc), Color.green(rc), Color.blue(rc)
+                // Cahaya warna-warni: transparan di tengah, warna di tepi.
+                val washColor = Color.argb(
+                    (115 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c)
                 )
-                fx.drawCircle(cx, cy, r, ring)
-            }
+                val shader = RadialGradient(
+                    cx, cy, inner, Color.TRANSPARENT, washColor, Shader.TileMode.CLAMP
+                )
+                canvas.drawPaint(Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader })
 
-            if (state.disco) {
-                repeat(14) {
-                    sparks.add(
-                        Spark(
-                            x = random.nextFloat() * w,
-                            y = random.nextFloat() * h,
-                            vx = (random.nextFloat() - 0.5f) * 240f * s,
-                            vy = (random.nextFloat() - 0.5f) * 240f * s,
-                            life = 1f,
-                            color = Color.HSVToColor(floatArrayOf(random.nextFloat() * 360f, 0.9f, 1f)),
-                            size = (2.5f + random.nextFloat() * 4f) * s,
-                        )
+                // Laser mulai dari tepi area badan, bukan dari tengah.
+                val beamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                val len = max(w, h) * 1.6f
+                for (k in 0 until 12) {
+                    val ang = now / 1000f * 1.5f + (k * Math.PI / 6.0).toFloat()
+                    val x1 = cx + cos(ang) * inner
+                    val y1 = cy + sin(ang) * inner
+                    val x2 = cx + cos(ang) * len
+                    val y2 = cy + sin(ang) * len
+                    val spread = 0.05f + 0.035f * abs(sin(ang * 4f))
+                    val nx = -sin(ang) * len * spread
+                    val ny = cos(ang) * len * spread
+                    val path = Path().apply {
+                        moveTo(x1, y1)
+                        lineTo(x2 + nx, y2 + ny)
+                        lineTo(x2 - nx, y2 - ny)
+                        close()
+                    }
+                    beamPaint.color = Color.argb(
+                        (120 * discoI).toInt(), Color.red(c), Color.green(c), Color.blue(c)
                     )
+                    canvas.drawPath(path, beamPaint)
                 }
-                while (sparks.size > 240) sparks.removeAt(0)
-                if (now - lastStrobe > 320L) {
-                    lastStrobe = now
-                    strobe = 1f
-                }
-            }
-            strobe = max(0f, strobe - dt * 3.2f)
-            if (strobe > 0f) fx.drawARGB((75 * strobe * discoI).toInt(), 255, 255, 255)
 
-            val sparkIt = sparks.iterator()
-            while (sparkIt.hasNext()) {
-                val sp = sparkIt.next()
-                sp.x += sp.vx * dt
-                sp.y += sp.vy * dt
-                sp.life -= dt * 0.75f
-                if (sp.x < 0f || sp.x > w) sp.vx *= -1f
-                if (sp.y < 0f || sp.y > h) sp.vy *= -1f
-                if (sp.life <= 0f) sparkIt.remove()
-            }
-            val spPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (sp in sparks) {
-                spPaint.color = Color.argb(
-                    (255 * sp.life).toInt(), Color.red(sp.color), Color.green(sp.color), Color.blue(sp.color)
-                )
-                fx.drawCircle(sp.x, sp.y, sp.size, spPaint)
-            }
+                if (state.disco) {
+                    repeat(14) {
+                        var sx = random.nextFloat() * w
+                        var sy = random.nextFloat() * h
+                        var tries = 0
+                        while ((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy) < inner * inner
+                            && tries < 10
+                        ) {
+                            sx = random.nextFloat() * w
+                            sy = random.nextFloat() * h
+                            tries++
+                        }
+                        sparks.add(
+                            Spark(
+                                x = sx,
+                                y = sy,
+                                vx = (random.nextFloat() - 0.5f) * 240f * s,
+                                vy = (random.nextFloat() - 0.5f) * 240f * s,
+                                life = 1f,
+                                color = Color.HSVToColor(
+                                    floatArrayOf(random.nextFloat() * 360f, 0.9f, 1f)
+                                ),
+                                size = (2.5f + random.nextFloat() * 4f) * s,
+                            )
+                        )
+                    }
+                    while (sparks.size > 240) sparks.removeAt(0)
+                    if (now - lastStrobe > 320L) {
+                        lastStrobe = now
+                        strobe = 1f
+                    }
+                }
+                strobe = max(0f, strobe - dt * 3.2f)
+                if (strobe > 0f) canvas.drawARGB((55 * strobe * discoI).toInt(), 255, 255, 255)
 
-            // Hapus efek pada area badan supaya orang tetap terlihat jelas.
-            if (mask != null && !mask.isRecycled) {
-                val m = if (mask.width == w && mask.height == h) {
-                    mask
-                } else {
-                    Bitmap.createScaledBitmap(mask, w, h, true)
+                val sparkIt = sparks.iterator()
+                while (sparkIt.hasNext()) {
+                    val sp = sparkIt.next()
+                    sp.x += sp.vx * dt
+                    sp.y += sp.vy * dt
+                    sp.life -= dt * 0.75f
+                    if (sp.x < 0f || sp.x > w) sp.vx *= -1f
+                    if (sp.y < 0f || sp.y > h) sp.vy *= -1f
+                    if (sp.life <= 0f) sparkIt.remove()
                 }
-                val fxPixels = IntArray(w * h)
-                val maskPixels = IntArray(w * h)
-                fxBitmap.getPixels(fxPixels, 0, w, 0, 0, w, h)
-                m.getPixels(maskPixels, 0, w, 0, 0, w, h)
-                for (i in fxPixels.indices) {
-                    val category = (maskPixels[i] shr 16) and 0xFF
-                    if (category > 0) fxPixels[i] = 0 // 1 = person -> transparan
+                val spPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+                for (sp in sparks) {
+                    spPaint.color = Color.argb(
+                        (255 * sp.life).toInt(),
+                        Color.red(sp.color), Color.green(sp.color), Color.blue(sp.color),
+                    )
+                    canvas.drawCircle(sp.x, sp.y, sp.size, spPaint)
                 }
-                fxBitmap.setPixels(fxPixels, 0, w, 0, 0, w, h)
-            }
-                canvas.drawBitmap(fxBitmap, 0f, 0f, null)
             } catch (t: Throwable) {
-                // Jangan biarkan efek membuat aplikasi tertutup sendiri.
+                // Efek dilewati kalau bermasalah, aplikasi tidak ikut tertutup.
             }
         }
     }
