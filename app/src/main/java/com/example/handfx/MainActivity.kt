@@ -181,14 +181,19 @@ class MainActivity : AppCompatActivity() {
             pendingBitmap = bmp
 
             // Mask diproses hanya saat disko aktif supaya ringan.
-            if (discoActive) {
+            if (discoActive && segmenter != null) {
                 try {
                     val segImage = BitmapImageBuilder(bmp).build()
-                    val segResult = segmenter?.segment(segImage)
-                    val cat = segResult?.categoryMask()?.orElse(null)
-                    pendingMask = cat?.let { BitmapExtractor.extract(it) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Segmentasi gagal: ${e.message}")
+                    val segResult = segmenter!!.segment(segImage)
+                    val cat = segResult.categoryMask().orElse(null)
+                    // Salin mask ke Bitmap milik sendiri; jangan pakai buffer MediaPipe
+                    // yang bisa dibebaskan sebelum hasil gesture dibaca.
+                    pendingMask = cat?.let {
+                        val raw = BitmapExtractor.extract(it)
+                        raw.copy(Bitmap.Config.ARGB_8888, false)
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Segmentasi gagal: ${t.message}")
                     pendingMask = null
                 }
             } else {

@@ -183,7 +183,8 @@ class FxRenderer {
         val target = if (state.disco) 1f else 0f
         discoI += (target - discoI) * min(1f, dt * 8f)
         if (discoI > 0.01f) {
-            val fxBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            try {
+                val fxBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val fx = Canvas(fxBitmap)
 
             val hue = ((now / 14L) % 360L).toFloat()
@@ -270,7 +271,7 @@ class FxRenderer {
             }
 
             // Hapus efek pada area badan supaya orang tetap terlihat jelas.
-            if (mask != null) {
+            if (mask != null && !mask.isRecycled) {
                 val m = if (mask.width == w && mask.height == h) {
                     mask
                 } else {
@@ -286,7 +287,10 @@ class FxRenderer {
                 }
                 fxBitmap.setPixels(fxPixels, 0, w, 0, 0, w, h)
             }
-            canvas.drawBitmap(fxBitmap, 0f, 0f, null)
+                canvas.drawBitmap(fxBitmap, 0f, 0f, null)
+            } catch (t: Throwable) {
+                // Jangan biarkan efek membuat aplikasi tertutup sendiri.
+            }
         }
     }
 
