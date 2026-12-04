@@ -261,7 +261,7 @@ class MainActivity : AppCompatActivity() {
         val yuv = YuvImage(nv21, ImageFormat.NV21, width, height, null)
         val out = ByteArrayOutputStream()
         yuv.compressToJpeg(Rect(0, 0, width, height), 100, out)
-        return BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size)
+        return BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
     }
 
     private fun rotateAndMirror(src: Bitmap, rotation: Int, mirror: Boolean): Bitmap {
