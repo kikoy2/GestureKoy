@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.HandFx" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
